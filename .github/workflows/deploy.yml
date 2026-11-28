@@ -1,0 +1,51 @@
+name: Deploy Demo to Production
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    name: Deploy Demo to VPS via SSH
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Execute Deployment Commands via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USERNAME }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          script: |
+            set -e
+
+            echo "Add system commands to PATH and load NVM if available"
+            export PATH=$PATH:/usr/bin:/usr/local/bin
+            if [ -f ~/.nvm/nvm.sh ]; then
+              . ~/.nvm/nvm.sh
+            fi
+
+            cd ${{ secrets.VPS_TARGET_DIR || '/var/www/repro-demo' }}
+
+            git pull origin main
+
+            rm -rf .next
+
+            npm ci
+
+            npm run build
+
+            echo "Reloading application with PM2..."
+            export PORT=3001
+            if pm2 describe repro-demo > /dev/null 2>&1; then
+              pm2 reload repro-demo --update-env
+            else
+              pm2 start npm --name "repro-demo" -- start
+              pm2 save
+            fi
+            echo "Deployment completed successfully!"
