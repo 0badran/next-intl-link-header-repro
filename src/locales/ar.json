@@ -1,0 +1,6 @@
+{
+  "Home": {
+    "title": "إعادة إنتاج مشكلة هيدر Link في next-intl",
+    "body": "الصفحة دي بتتعمل prerender مع Cache Components وبتتحدث كل ثانية."
+  }
+}

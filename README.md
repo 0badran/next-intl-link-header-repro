@@ -1,36 +1,86 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# next-intl `Link` header grows until nginx returns 502
 
-## Getting Started
+Minimal reproduction of the bug behind Safe Health's `502 upstream sent too big header` errors.
 
-First, run the development server:
+With `cacheComponents: true`, every background revalidation of a prerendered page appends another copy of the `Link` response header that next-intl's proxy sets for hreflang alternates. After enough revalidations the header outgrows nginx's `proxy_buffer_size` (16 KB in the affected deployment) and nginx rejects the response with `upstream sent too big header while reading response header from upstream`.
+
+- Upstream issue: [vercel/next.js#94945](https://github.com/vercel/next.js/issues/94945)
+- Fix merged into canary: [vercel/next.js#100960](https://github.com/vercel/next.js/pull/100960) (2026-11-06)
+- Not in 16.4.6, which is the current stable at the time of writing.
+
+## Versions
+
+- next 16.4.6
+- next-intl 4.14.9
+- react 19.3.0
+- Node 22
+
+## What it takes to trigger
+
+Three things together:
+
+1. **next-intl proxy with `alternateLinks` on** (the default). It sets `Link` with `rel="alternate"; hreflang="…"` for every locale — four entries here (`en`, `ar`, `fr`, `x-default`).
+2. **`cacheComponents: true`** and a prerendered route whose cached content revalidates (`"use cache"` + `cacheLife` in `src/app/[locale]/locale-home.tsx`).
+3. **A React-emitted preload `Link` in the same response** — here the `next/font` preloads in `src/app/[locale]/layout.tsx`. Drop the fonts and the header stays at four entries; an `<img fetchPriority="high">` has the same effect.
+
+The short `cacheLife({revalidate: 1})` is only there to make the reproduction finish in seconds. Safe Health keeps the default (revalidate 900s) and reaches the same state after a few hours.
+
+## Reproduce
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm ci
+npm run build
+npm start -- -p 3003     # in one terminal
+npm run repro            # in another
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`reproduce.mjs` requests `/en` once every two seconds and prints the size of the `Link` header plus how many `hreflang` entries it carries.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Measured on 2026-11-28, 12 rounds:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```
+# 1 linkBytes=489  hreflangEntries=4
+# 2 linkBytes=733  hreflangEntries=8
+# 3 linkBytes=977  hreflangEntries=12
+# 4 linkBytes=1221 hreflangEntries=16
+...
+#12 linkBytes=3173 hreflangEntries=48
+```
 
-## Learn More
+One more copy of the four alternates per revalidation. A grown header looks like this:
 
-To learn more about Next.js, take a look at the following resources:
+```
+link: <http://127.0.0.1:3003/en>; rel="alternate"; hreflang="en", <http://127.0.0.1:3003/ar>; rel="alternate"; hreflang="ar", <http://127.0.0.1:3003/fr>; rel="alternate"; hreflang="fr", <http://127.0.0.1:3003/>; rel="alternate"; hreflang="x-default",
+      <http://127.0.0.1:3003/en>; rel="alternate"; hreflang="en", … (same four again, and again)
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Fix
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```ts
+// src/i18n/routing.ts
+export const routing = defineRouting({
+  locales: ['en', 'ar', 'fr'],
+  defaultLocale: 'en',
+  localePrefix: 'always',
+  alternateLinks: false
+});
+```
 
-## Deploy on Vercel
+Verified with the same script: the header stays at 0 `hreflang` entries and 304 bytes across revalidations.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+`alternateLinks` only controls this HTTP header; next-intl does not write hreflang tags into the HTML. If the app renders `<link rel="alternate" hreflang="…">` itself (Safe Health does, in its own SEO helper), turning the header off loses nothing for crawlers.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## How big is the problem in practice
+
+One copy is ~244 bytes with `127.0.0.1` URLs, ~520 bytes with a real domain. At the default 900 s `cacheLife`, roughly 34 revalidations — about 8.5 hours — push the header past 16 KB. The Safe Health deployment had reached ~32 KB (124 `hreflang` entries, 31 copies) before it was fixed.
+
+## Files
+
+- `src/i18n/routing.ts` — next-intl routing; the switch that causes the bug is here
+- `src/i18n/request.ts` — request config, locale from `next/root-params`
+- `src/proxy.ts` — next-intl proxy (middleware in Next.js 16)
+- `src/app/[locale]/layout.tsx` — prerendered shell with `next/font` preloads
+- `src/app/[locale]/page.tsx` — awaits `params`, renders the cached component
+- `src/app/[locale]/locale-home.tsx` — `"use cache"` + `cacheLife`, translated content
+- `next.config.ts` — `cacheComponents: true` + next-intl plugin
+- `reproduce.mjs` — the measurement script

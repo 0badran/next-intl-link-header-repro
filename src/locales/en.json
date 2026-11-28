@@ -1,0 +1,6 @@
+{
+  "Home": {
+    "title": "next-intl Link header repro",
+    "body": "This page is prerendered with Cache Components and revalidates every second."
+  }
+}
