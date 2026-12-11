@@ -1,5 +1,7 @@
 # next-intl `Link` header grows until nginx returns 502
 
+**Reproduction setup:** The script requests `http://localhost:8080/en`. Run Next.js on port 3003 and configure a reverse proxy on port 8080 forwarding to port 3003 before running `npm run repro`. Starting Next.js on 3003 alone is not sufficient. The measurements below used the earlier direct-to-3003 setup and have not been reverified with the current script.
+
 Minimal reproduction of the bug behind Safe Health's `502 upstream sent too big header` errors.
 
 With `cacheComponents: true`, every background revalidation of a prerendered page appends another copy of the `Link` response header that next-intl's proxy sets for hreflang alternates. After enough revalidations the header outgrows nginx's `proxy_buffer_size` (16 KB in the affected deployment) and nginx rejects the response with `upstream sent too big header while reading response header from upstream`.
