@@ -1,6 +1,6 @@
 # next-intl `Link` header grows until nginx returns 502
 
-**Reproduction setup:** The script requests `http://localhost:8080/en`. Run Next.js on port 3003 and configure a reverse proxy on port 8080 forwarding to port 3003 before running `npm run repro`. Starting Next.js on 3003 alone is not sufficient. The measurements below used the earlier direct-to-3003 setup and have not been reverified with the current script.
+**Reproduction setup:** Run Next.js on its default port 3000. The script requests `http://localhost:8080/en`, so configure a reverse proxy on port 8080 forwarding to port 3000 before running `npm run repro`. The measurements below used an earlier direct-to-3003 setup and have not been reverified with the current script.
 
 Minimal reproduction of the bug behind Safe Health's `502 upstream sent too big header` errors.
 
@@ -32,7 +32,7 @@ The short `cacheLife({revalidate: 1})` is only there to make the reproduction fi
 ```bash
 npm ci
 npm run build
-npm start -- -p 3003     # in one terminal
+npm start     # in one terminal
 npm run repro            # in another
 ```
 
