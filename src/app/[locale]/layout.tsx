@@ -10,7 +10,21 @@ export function generateStaticParams() {
   return routing.locales.map((locale) => ({locale}));
 }
 
-export const metadata: Metadata = {title: 'next-intl Link header repro'};
+export async function generateMetadata({params}: { params: Promise<{ locale: string }>}): Promise<Metadata> {
+  const { locale } = await params;
+
+  return {
+    alternates: {
+      canonical: `/${locale}`,
+      languages: {
+        en: '/en',
+        ar: '/ar',
+        fr: '/fr',
+      },
+    },
+  };
+}
+
 
 export default function LocaleLayout({children}: {children: React.ReactNode}) {
   return (
